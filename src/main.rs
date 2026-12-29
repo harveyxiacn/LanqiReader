@@ -7,6 +7,7 @@ mod navigation;
 mod notes;
 mod pdf;
 mod storage;
+mod transfer;
 use book::Book;
 use iced::{
     Alignment, Color, Element, Fill, Font, Size, Task, Theme, keyboard,
@@ -81,7 +82,10 @@ fn main() -> iced::Result {
             })
         })
         .run_with(|| {
-            let prefs = storage::load(&config()).unwrap_or_default();
+            let mut prefs = storage::load(&config()).unwrap_or_default();
+            if let Some(root) = portable() {
+                prefs.relocate(&root)
+            }
             let mut app = Reader {
                 grid: true,
                 logo: book::decode_image(include_bytes!("../assets/mark.png"), 128),
@@ -95,14 +99,23 @@ fn main() -> iced::Result {
             (app, task)
         })
 }
+fn portable() -> Option<PathBuf> {
+    let root = std::env::current_exe().ok()?.parent()?.to_owned();
+    root.join("portable.flag").is_file().then_some(root)
+}
 fn config() -> PathBuf {
+    if let Some(root) = portable() {
+        return root.join("Data/reading.json");
+    }
+
     PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_else(|| ".".into()))
         .join("LanqiReader")
         .join("reading.json")
 }
-#[derive(Serialize, Deserialize, Default)]
+#[derive(Serialize, Deserialize, Default, Debug, Clone)]
 #[serde(default)]
 struct Prefs {
+    base: Option<PathBuf>,
     notes: std::collections::BTreeMap<PathBuf, Vec<notes::Note>>,
     shelf: library::Shelf,
     recent: Vec<(PathBuf, usize)>,
@@ -171,6 +184,8 @@ impl std::fmt::Debug for Loaded {
 }
 #[derive(Debug, Clone)]
 enum Msg {
+    Transfer(transfer::Operation),
+    Transferred(Result<Option<Box<Prefs>>, String>),
     Focus,
     Escape,
     Close(PathBuf),
@@ -251,13 +266,38 @@ impl Reader {
         if self.busy
             && !matches!(
                 msg,
-                Msg::Edit(notes::Edit::Found(_)) | Msg::Ready(_) | Msg::Panel(_) | Msg::Cancel
+                Msg::Transferred(_)
+                    | Msg::Edit(notes::Edit::Found(_))
+                    | Msg::Ready(_)
+                    | Msg::Panel(_)
+                    | Msg::Cancel
             )
         {
             return Task::none();
         }
         self.error.clear();
         match msg {
+            Msg::Transfer(op) => {
+                self.busy = true;
+                return transfer::start(op, self.prefs.clone());
+            }
+            Msg::Transferred(r) => {
+                self.busy = false;
+                match r {
+                    Ok(Some(data)) => {
+                        self.prefs = *data;
+                        self.save();
+                        self.covers.clear();
+                        if self.error.is_empty() {
+                            self.error = "数据操作完成".into()
+                        }
+                        return self.covers();
+                    }
+                    Ok(None) => {}
+                    Err(e) => self.error = e,
+                }
+            }
+
             Msg::Focus => {
                 if self.current.is_some() {
                     self.focus = !self.focus;
@@ -354,6 +394,7 @@ impl Reader {
             Msg::Star(p) => {
                 if let Some(e) = self.prefs.shelf.get_mut(&p) {
                     e.favorite = !e.favorite;
+                    e.changed = transfer::now();
                 }
                 self.save();
                 if self.favorites {
@@ -420,6 +461,7 @@ impl Reader {
                         let entry = self.prefs.shelf.entry(doc.path.clone()).or_default();
                         entry.page = doc.page;
                         entry.total = doc.book.len();
+                        entry.changed = transfer::now();
                         self.desk.clear_quote();
                         if !self.tabs.contains(&doc.path) {
                             self.tabs.push(doc.path.clone());
@@ -497,6 +539,13 @@ impl Reader {
                 Msg::Night,
             ))
             .push(action("打开文件", Msg::Pick));
+        if self.current.is_none() {
+            use transfer::Operation::*;
+            bar = bar
+                .push(action("导入数据", Msg::Transfer(Import)))
+                .push(action("导出数据", Msg::Transfer(Export)))
+                .push(action("同步文件夹", Msg::Transfer(Sync)))
+        }
         let mut root = column![].spacing(10).padding(16);
         if !self.focus {
             root = root.push(bar);

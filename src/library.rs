@@ -2,8 +2,10 @@ use super::*;
 use iced::widget::{column, text_input};
 use std::{collections::BTreeMap, path::Path};
 
-#[derive(Default, Serialize, Deserialize, Clone)]
+#[derive(Default, Serialize, Deserialize, Clone, Debug)]
 pub struct Entry {
+    #[serde(default)]
+    pub changed: u64,
     pub page: usize,
     pub total: usize,
     pub favorite: bool,
