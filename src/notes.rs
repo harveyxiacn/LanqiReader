@@ -40,6 +40,11 @@ fn find(doc: &Loaded, q: &str) -> anyhow::Result<Vec<(usize, String)>> {
         }
     };
     match &*doc.book {
+        Book::Large(index) => {
+            for i in 0..index.len() {
+                check(i, &index.page(i)?)
+            }
+        }
         Book::Text(v, _) => {
             for (i, s) in v.iter().enumerate() {
                 check(i, s)

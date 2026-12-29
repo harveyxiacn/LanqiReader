@@ -28,6 +28,13 @@ pub fn build(c: &Loaded, start: usize) -> Panel {
                 }
             }
         }
+        Book::Large(index) => {
+            for i in start..(start + 6).min(index.len()) {
+                if let Ok(s) = index.page(i) {
+                    panel.toc.push((s.trim().chars().take(28).collect(), i))
+                }
+            }
+        }
         Book::Text(v, _) => {
             for (i, s) in v.iter().enumerate().skip(start).take(6) {
                 panel.toc.push((s.trim().chars().take(28).collect(), i));

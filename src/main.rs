@@ -1,10 +1,12 @@
 #![windows_subsystem = "windows"]
 mod book;
+mod large;
 mod library;
 mod mobi;
 mod navigation;
 mod notes;
 mod pdf;
+mod storage;
 use book::Book;
 use iced::{
     Alignment, Color, Element, Fill, Font, Size, Task, Theme, keyboard,
@@ -79,10 +81,7 @@ fn main() -> iced::Result {
             })
         })
         .run_with(|| {
-            let prefs: Prefs = fs::read(config())
-                .ok()
-                .and_then(|v| serde_json::from_slice(&v).ok())
-                .unwrap_or_default();
+            let prefs = storage::load(&config()).unwrap_or_default();
             let mut app = Reader {
                 grid: true,
                 logo: book::decode_image(include_bytes!("../assets/mark.png"), 128),
@@ -132,6 +131,7 @@ struct Reader {
 }
 #[derive(Clone)]
 struct Loaded {
+    chunk: String,
     path: PathBuf,
     book: Arc<Book>,
     page: usize,
@@ -144,13 +144,19 @@ impl Loaded {
             None => Arc::new(book::open(&path)?),
         };
         let page = page.min(book.len() - 1);
+        let mut chunk = String::new();
         let picture = match &*book {
+            Book::Large(index) => {
+                chunk = index.page(page)?;
+                None
+            }
             Book::Pdf(doc, _) => Some(pdf::render(doc, page)?),
             Book::Text(_, images) => images
                 .get(&page)
                 .and_then(|bytes| book::decode_image(bytes, 2048)),
         };
         Ok(Self {
+            chunk,
             path,
             book,
             page,
@@ -224,11 +230,7 @@ impl Reader {
     }
     fn save(&mut self) {
         let path = config();
-        let result = (|| -> anyhow::Result<()> {
-            fs::create_dir_all(path.parent().unwrap())?;
-            fs::write(path, serde_json::to_vec(&self.prefs)?)?;
-            Ok(())
-        })();
+        let result = storage::store(&path, &self.prefs);
         if result.is_err() {
             self.error = "无法保存阅读进度，请检查本地目录权限".into()
         }
@@ -540,6 +542,11 @@ impl Reader {
         if let Some(c) = &self.current {
             let z = self.prefs.zoom.clamp(-4, 10) as f32;
             let body: Element<'_, Msg> = match &*c.book {
+                Book::Large(_) => container(self.prose(c, &c.chunk, z))
+                    .width(Fill)
+                    .max_width(720)
+                    .padding(14)
+                    .into(),
                 Book::Text(..) if c.picture.is_some() => {
                     image(c.picture.clone().unwrap()).width(Fill).into()
                 }

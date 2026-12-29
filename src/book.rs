@@ -4,14 +4,15 @@ use scraper::{Html, Node};
 use std::{fs, path::Path};
 use windows::Data::Pdf::PdfDocument;
 
-#[derive(Clone)]
 pub enum Book {
+    Large(crate::large::Index),
     Text(Vec<String>, std::collections::BTreeMap<usize, Vec<u8>>),
     Pdf(PdfDocument, usize),
 }
 impl Book {
     pub fn len(&self) -> usize {
         match self {
+            Self::Large(index) => index.len(),
             Self::Text(v, _) => v.len(),
             Self::Pdf(_, n) => *n,
         }
@@ -120,6 +121,16 @@ pub fn open(path: &Path) -> Result<Book> {
             let doc = pdf::open(path)?;
             let n = doc.PageCount()? as usize;
             return Ok(Book::Pdf(doc, n));
+        }
+        "txt" if fs::metadata(path)?.len() > 8 * 1024 * 1024 => {
+            if let Some(index) = crate::large::Index::build(path)? {
+                return Ok(Book::Large(index));
+            }
+            ensure!(
+                fs::metadata(path)?.len() <= 128 * 1024 * 1024,
+                "非 UTF-8 文本超过 128 MiB"
+            );
+            chapters(&decode(&fs::read(path)?).replace("\r\n", "\n"), &mut pages)
         }
         "txt" => chapters(&decode(&fs::read(path)?).replace("\r\n", "\n"), &mut pages),
         "epub" => {
