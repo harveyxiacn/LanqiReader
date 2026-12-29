@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 mod book;
 mod mobi;
+mod navigation;
 mod pdf;
 use book::Book;
 use iced::{
@@ -14,7 +15,16 @@ use std::{fs, path::PathBuf, sync::Arc};
 fn main() -> iced::Result {
     iced::application("岚栖阅读   ·   Lanqi Reader", Reader::update, Reader::view)
         .window(window::Settings {
-            size: Size::new(1000., 760.),
+            icon: window::icon::from_rgba(
+                ::image::load_from_memory(include_bytes!("../assets/mark.png"))
+                    .unwrap()
+                    .to_rgba8()
+                    .into_raw(),
+                128,
+                128,
+            )
+            .ok(),
+            size: Size::new(1120., 800.),
             min_size: Some(Size::new(640., 460.)),
             ..Default::default()
         })
@@ -77,6 +87,7 @@ struct Reader {
     current: Option<Loaded>,
     busy: bool,
     error: String,
+    nav: Option<navigation::Panel>,
 }
 #[derive(Clone)]
 struct Loaded {
@@ -111,6 +122,9 @@ impl std::fmt::Debug for Loaded {
 }
 #[derive(Debug, Clone)]
 enum Msg {
+    Navigate(usize),
+    Panel(navigation::Panel),
+    ClosePanel,
     Pick,
     Open(PathBuf),
     Ready(Result<Loaded, String>),
@@ -173,11 +187,30 @@ impl Reader {
         )
     }
     fn update(&mut self, msg: Msg) -> Task<Msg> {
-        if self.busy && !matches!(msg, Msg::Ready(_) | Msg::Cancel) {
+        if self.busy && !matches!(msg, Msg::Ready(_) | Msg::Panel(_) | Msg::Cancel) {
             return Task::none();
         }
         self.error.clear();
         match msg {
+            Msg::Navigate(start) => {
+                if let Some(c) = &self.current {
+                    let doc = c.clone();
+                    self.busy = true;
+                    return Task::perform(
+                        async move {
+                            tokio::task::spawn_blocking(move || navigation::build(&doc, start))
+                                .await
+                                .unwrap_or_default()
+                        },
+                        Msg::Panel,
+                    );
+                }
+            }
+            Msg::Panel(panel) => {
+                self.busy = false;
+                self.nav = Some(panel)
+            }
+            Msg::ClosePanel => self.nav = None,
             Msg::Pick => {
                 return Task::perform(
                     async {
@@ -190,6 +223,7 @@ impl Reader {
                 );
             }
             Msg::Open(p) => {
+                self.nav = None;
                 let p = std::path::absolute(&p).unwrap_or(p);
                 let n = self
                     .prefs
@@ -246,8 +280,16 @@ impl Reader {
     fn view(&self) -> Element<'_, Msg> {
         let mut bar =
             row![action("岚栖阅读", Msg::Home), horizontal_space()].align_y(Alignment::Center);
-        if self.current.is_some() {
+        if let Some(c) = &self.current {
             bar = bar
+                .push(action(
+                    "目录",
+                    if self.nav.is_some() {
+                        Msg::ClosePanel
+                    } else {
+                        Msg::Navigate(c.page / 6 * 6)
+                    },
+                ))
                 .push(action("A−", Msg::Zoom(-1)))
                 .push(action("A＋", Msg::Zoom(1)))
         }
@@ -296,6 +338,10 @@ impl Reader {
             } else {
                 scrollable(content)
             };
+            let mut reading = row![].spacing(16).height(Fill);
+            if let Some(nav) = &self.nav {
+                reading = reading.push(navigation::view(nav, c));
+            }
             let n = c.book.len();
             root = root
                 .push(
@@ -312,9 +358,11 @@ impl Reader {
                     .width(Fill),
                 )
                 .push(
-                    container(scroller.id(paper()).height(Fill))
-                        .center_x(Fill)
-                        .height(Fill),
+                    reading.push(
+                        container(scroller.id(paper()).height(Fill))
+                            .center_x(Fill)
+                            .height(Fill),
+                    ),
                 )
                 .push(
                     row![
@@ -417,6 +465,17 @@ mod formats {
     fn pdf() {
         let doc = sample("pdf");
         assert_eq!(doc.book.len(), 1);
+        assert!(
+            pdf::scaled(
+                match &*doc.book {
+                    Book::Pdf(d, _) => d,
+                    _ => panic!(),
+                },
+                0,
+                180.
+            )
+            .is_ok()
+        );
         let image::Handle::Rgba { pixels, .. } = doc.picture.unwrap() else {
             panic!()
         };
