@@ -3,6 +3,7 @@ mod book;
 mod library;
 mod mobi;
 mod navigation;
+mod notes;
 mod pdf;
 use book::Book;
 use iced::{
@@ -81,6 +82,7 @@ fn config() -> PathBuf {
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 struct Prefs {
+    notes: std::collections::BTreeMap<PathBuf, Vec<notes::Note>>,
     shelf: library::Shelf,
     recent: Vec<(PathBuf, usize)>,
     night: bool,
@@ -90,6 +92,7 @@ struct Prefs {
 }
 #[derive(Default)]
 struct Reader {
+    desk: notes::Desk,
     grid: bool,
     favorites: bool,
     offset: usize,
@@ -138,6 +141,7 @@ impl std::fmt::Debug for Loaded {
 }
 #[derive(Debug, Clone)]
 enum Msg {
+    Edit(notes::Edit),
     Folder,
     Scanned(Vec<PathBuf>),
     Filter(String),
@@ -213,11 +217,17 @@ impl Reader {
         )
     }
     fn update(&mut self, msg: Msg) -> Task<Msg> {
-        if self.busy && !matches!(msg, Msg::Ready(_) | Msg::Panel(_) | Msg::Cancel) {
+        if self.busy
+            && !matches!(
+                msg,
+                Msg::Edit(notes::Edit::Found(_)) | Msg::Ready(_) | Msg::Panel(_) | Msg::Cancel
+            )
+        {
             return Task::none();
         }
         self.error.clear();
         match msg {
+            Msg::Edit(e) => return self.edit(e),
             Msg::Folder => {
                 return Task::perform(
                     async {
@@ -283,6 +293,7 @@ impl Reader {
             }
 
             Msg::Navigate(start) => {
+                self.desk.show = false;
                 if let Some(c) = &self.current {
                     let doc = c.clone();
                     self.busy = true;
@@ -313,6 +324,7 @@ impl Reader {
                 );
             }
             Msg::Open(p) => {
+                self.desk = Default::default();
                 self.nav = None;
                 let p = std::path::absolute(&p).unwrap_or(p);
                 let n = self
@@ -333,6 +345,7 @@ impl Reader {
                         let entry = self.prefs.shelf.entry(doc.path.clone()).or_default();
                         entry.page = doc.page;
                         entry.total = doc.book.len();
+                        self.desk.clear_quote();
                         self.current = Some(doc);
                         self.save();
                         return scrollable::snap_to(paper(), scrollable::RelativeOffset::START);
@@ -382,6 +395,7 @@ impl Reader {
             row![action("岚栖阅读", Msg::Home), horizontal_space()].align_y(Alignment::Center);
         if let Some(c) = &self.current {
             bar = bar
+                .push(action("笔记", Msg::Edit(notes::Edit::Toggle)))
                 .push(action(
                     "目录",
                     if self.nav.is_some() {
@@ -430,21 +444,15 @@ impl Reader {
                     if !heading.is_empty() {
                         page = page.push(text(heading).size(31. + z).color(accent));
                     }
-                    container(
-                        page.push(
-                            text(if self.prefs.layout == 0 {
-                                body.to_string()
-                            } else {
-                                book::chinese(body)
-                            })
-                            .size(21. + z * 2.)
-                            .line_height(iced::widget::text::LineHeight::Relative(
-                                if self.prefs.layout == 2 { 2.2 } else { 1.8 },
-                            ))
-                            .shaping(iced::widget::text::Shaping::Advanced)
-                            .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-                        ),
-                    )
+                    container(page.push(self.prose(
+                        c,
+                        &if self.prefs.layout == 0 {
+                            body.to_owned()
+                        } else {
+                            book::chinese(body)
+                        },
+                        z,
+                    )))
                     .width(Fill)
                     .max_width(720)
                     .padding(14)
@@ -466,6 +474,9 @@ impl Reader {
             let mut reading = row![].spacing(16).height(Fill);
             if let Some(nav) = &self.nav {
                 reading = reading.push(navigation::view(nav, c));
+            }
+            if self.desk.show {
+                reading = reading.push(self.notebook(c));
             }
             let n = c.book.len();
             root = root
