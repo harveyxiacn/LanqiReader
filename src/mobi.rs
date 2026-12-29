@@ -98,6 +98,18 @@ pub fn read(data: &[u8]) -> Result<String> {
     }
     ensure!(out.len() >= len, "正文不完整");
     out.truncate(len);
+    // KF8 can append CSS and SVG flows. FDST describes the main HTML range.
+    if long(h, 36)? == 8 && h.len() >= 196 {
+        let index = long(h, 192)?;
+        if index > records && index < count {
+            let fdst = record(index)?;
+            if fdst.starts_with(b"FDST") {
+                let start = long(fdst, 12)?;
+                let end = long(fdst, 16)?;
+                out = out.get(start..end).context("KF8 数据流越界")?.to_vec();
+            }
+        }
+    }
     match long(h, 28)? {
         65001 => Ok(String::from_utf8(out)?),
         1252 => Ok(encoding_rs::WINDOWS_1252.decode(&out).0.into_owned()),

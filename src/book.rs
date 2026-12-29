@@ -121,7 +121,7 @@ pub fn open(path: &Path) -> Result<Book> {
             let n = doc.PageCount()? as usize;
             return Ok(Book::Pdf(doc, n));
         }
-        "txt" => sections(&decode(&fs::read(path)?).replace("\r\n", "\n"), &mut pages),
+        "txt" => chapters(&decode(&fs::read(path)?).replace("\r\n", "\n"), &mut pages),
         "epub" => {
             let mut doc = epub::doc::EpubDoc::new(path)?;
             for i in 0..doc.get_num_chapters() {
@@ -157,8 +157,8 @@ pub fn open(path: &Path) -> Result<Book> {
                 }
             }
         }
-        "mobi" => sections(&plain(&crate::mobi::read(&fs::read(path)?)?), &mut pages),
-        _ => bail!("请选择 TXT、EPUB、MOBI 或 PDF 文件"),
+        "mobi" | "azw3" => sections(&plain(&crate::mobi::read(&fs::read(path)?)?), &mut pages),
+        _ => bail!("请选择 TXT、EPUB、MOBI、AZW3 或 PDF 文件"),
     }
     ensure!(!pages.is_empty(), "未找到可阅读的正文");
     Ok(Book::Text(pages, images))
@@ -209,4 +209,47 @@ pub fn decode_image(bytes: &[u8], max: u32) -> Option<iced::widget::image::Handl
         img.height(),
         img.into_rgba8().into_raw(),
     ))
+}
+
+fn chapters(s: &str, pages: &mut Vec<String>) {
+    let mut chunk = String::new();
+    for line in s.lines() {
+        let t = line.trim();
+        if t.starts_with('第')
+            && t.chars().take(12).any(|c| "章回卷节".contains(c))
+            && t.chars().count() < 60
+        {
+            sections(&chunk, pages);
+            chunk.clear();
+            chunk.push_str("§ ");
+        }
+        chunk.push_str(line);
+        chunk.push('\n');
+    }
+    sections(&chunk, pages)
+}
+pub fn chinese(s: &str) -> String {
+    s.lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|line| {
+            let mut buf = String::from("　　");
+            for c in line.chars() {
+                if "。！？：；，、）》」』”".contains(c) {
+                    buf.push('\u{2060}')
+                }
+                buf.push(c)
+            }
+            buf
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+#[test]
+fn detects_chapter() {
+    let mut v = vec![];
+    chapters("序\n第一章 山\n风。", &mut v);
+    assert_eq!(v.len(), 2);
+    assert!(v[1].starts_with("§ 第一章"));
+    assert!(chinese("风。").starts_with("　　风"));
 }

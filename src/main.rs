@@ -80,6 +80,8 @@ struct Prefs {
     recent: Vec<(PathBuf, usize)>,
     night: bool,
     zoom: i16,
+    #[serde(default)]
+    layout: u8,
 }
 #[derive(Default)]
 struct Reader {
@@ -134,6 +136,7 @@ enum Msg {
     Step(isize),
     Jump(usize),
     Night,
+    Layout,
     Zoom(i16),
     Clear,
     Cancel,
@@ -217,7 +220,7 @@ impl Reader {
                 return Task::perform(
                     async {
                         rfd::AsyncFileDialog::new()
-                            .add_filter("电子书", &["pdf", "epub", "txt", "mobi"])
+                            .add_filter("电子书", &["pdf", "epub", "txt", "mobi", "azw3"])
                             .pick_file()
                             .await
                     },
@@ -266,6 +269,10 @@ impl Reader {
                 self.prefs.night = !self.prefs.night;
                 self.save()
             }
+            Msg::Layout => {
+                self.prefs.layout = (self.prefs.layout + 1) % 3;
+                self.save()
+            }
             Msg::Zoom(d) => {
                 self.prefs.zoom = (self.prefs.zoom + d).clamp(-4, 10);
                 self.save()
@@ -291,6 +298,10 @@ impl Reader {
                     } else {
                         Msg::Navigate(c.page / 6 * 6)
                     },
+                ))
+                .push(action(
+                    ["原文", "中文", "疏朗"][self.prefs.layout as usize % 3],
+                    Msg::Layout,
                 ))
                 .push(action("A−", Msg::Zoom(-1)))
                 .push(action("A＋", Msg::Zoom(1)))
@@ -330,11 +341,17 @@ impl Reader {
                     }
                     container(
                         page.push(
-                            text(body)
-                                .size(21. + z * 2.)
-                                .line_height(iced::widget::text::LineHeight::Relative(1.85))
-                                .shaping(iced::widget::text::Shaping::Advanced)
-                                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                            text(if self.prefs.layout == 0 {
+                                body.to_string()
+                            } else {
+                                book::chinese(body)
+                            })
+                            .size(21. + z * 2.)
+                            .line_height(iced::widget::text::LineHeight::Relative(
+                                if self.prefs.layout == 2 { 2.2 } else { 1.8 },
+                            ))
+                            .shaping(iced::widget::text::Shaping::Advanced)
+                            .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
                         ),
                     )
                     .width(Fill)
@@ -479,6 +496,14 @@ mod formats {
                 .picture
                 .is_some()
         )
+    }
+    #[test]
+    fn azw3() {
+        let doc = sample("azw3");
+        let Book::Text(v, _) = &*doc.book else {
+            panic!()
+        };
+        assert_eq!(v, &["Lanqi 晨雾"])
     }
     #[test]
     fn mobi() {

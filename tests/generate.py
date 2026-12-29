@@ -42,3 +42,13 @@ for off in offsets:
     pdf.extend(f"{off:010} 00000 n \n".encode())
 pdf.extend(f"trailer\n<</Size 5 /Root 1 0 R>>\nstartxref\n{start}\n%%EOF\n".encode())
 (root / "sample.pdf").write_bytes(pdf)
+
+# Minimal KF8 main flow with a separate CSS stream and FDST record.
+css = b"body {color:red}"
+pack_into(">I",record,36,8)
+pack_into(">I",record,192,2)
+pack_into(">I",record,4,len(body)+len(css))
+header.extend(bytes(8))
+pack_into(">HIIIIII",header,76,3,104,0,104+len(record),1,104+len(record)+len(body)+len(css),2)
+fdst = pack(">4sIIIIII",b"FDST",12,2,0,len(body),len(body),len(body)+len(css))
+(root/"sample.azw3").write_bytes(header+record+body+css+fdst)
