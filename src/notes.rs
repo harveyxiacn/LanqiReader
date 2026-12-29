@@ -28,7 +28,7 @@ pub enum Edit {
     Export,
     Done(Result<(), String>),
 }
-fn find(doc: &Loaded, q: &str) -> anyhow::Result<Vec<(usize, String)>> {
+pub fn find(doc: &Loaded, q: &str) -> anyhow::Result<Vec<(usize, String)>> {
     let mut hits = vec![];
     let needle = q.trim().to_lowercase();
     anyhow::ensure!(!needle.is_empty(), "请输入关键词");
@@ -170,7 +170,7 @@ impl Reader {
     pub fn prose(&self, c: &Loaded, body: &str, z: f32) -> Element<'static, Msg> {
         let mut spans = Vec::new();
         for s in body.split_inclusive(['。', '！', '？', '\n', '.', '!', '?']) {
-            let quote = s.trim().to_owned();
+            let quote = s.trim().replace('\u{2060}', "");
             let marked = self
                 .notes(c)
                 .iter()

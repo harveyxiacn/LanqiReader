@@ -29,18 +29,21 @@ pack_into(">HIIII", header, 76, 2, 96, 0, 96 + len(record), 1)
 
 pdf = bytearray(b"%PDF-1.4\n")
 offsets = []
-stream = "0.1 0.5 0.3 rg 20 20 100 100 re f\n"
-for i, obj in enumerate(["<</Type /Catalog /Pages 2 0 R>>",
+stream = "0.1 0.5 0.3 rg 20 20 100 100 re f BT /F1 18 Tf 20 238 Td (Lanqi Reader) Tj ET\n"
+for i, obj in enumerate(["<</Type /Catalog /Pages 2 0 R /Outlines 6 0 R>>",
     "<</Type /Pages /Count 1 /Kids [3 0 R]>>",
-    "<</Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Resources <<>> /Contents 4 0 R>>",
-    f"<</Length {len(stream)}>>\nstream\n{stream}endstream"], 1):
+    "<</Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Resources <</Font <</F1 5 0 R>>>> /Contents 4 0 R>>",
+    f"<</Length {len(stream)}>>\nstream\n{stream}endstream",
+    "<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>",
+    "<</Type /Outlines /First 7 0 R /Last 7 0 R /Count 1>>",
+    "<</Title (Lanqi) /Parent 6 0 R /Dest [3 0 R /Fit]>>"], 1):
     offsets.append(len(pdf))
     pdf.extend(f"{i} 0 obj\n{obj}\nendobj\n".encode())
 start = len(pdf)
-pdf.extend(b"xref\n0 5\n0000000000 65535 f \n")
+pdf.extend(b"xref\n0 8\n0000000000 65535 f \n")
 for off in offsets:
     pdf.extend(f"{off:010} 00000 n \n".encode())
-pdf.extend(f"trailer\n<</Size 5 /Root 1 0 R>>\nstartxref\n{start}\n%%EOF\n".encode())
+pdf.extend(f"trailer\n<</Size 8 /Root 1 0 R>>\nstartxref\n{start}\n%%EOF\n".encode())
 (root / "sample.pdf").write_bytes(pdf)
 
 # Minimal KF8 main flow with a separate CSS stream and FDST record.

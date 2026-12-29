@@ -2,7 +2,7 @@ use super::*;
 #[derive(Debug, Clone, Default)]
 pub struct Panel {
     start: usize,
-    toc: Vec<(String, usize)>,
+    pub toc: Vec<(String, usize)>,
     thumbs: Vec<(usize, image::Handle)>,
 }
 pub fn build(c: &Loaded, start: usize) -> Panel {

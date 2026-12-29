@@ -1,28 +1,40 @@
 %PDF-1.4
 1 0 obj
-<</Type /Catalog /Pages 2 0 R>>
+<</Type /Catalog /Pages 2 0 R /Outlines 6 0 R>>
 endobj
 2 0 obj
 <</Type /Pages /Count 1 /Kids [3 0 R]>>
 endobj
 3 0 obj
-<</Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Resources <<>> /Contents 4 0 R>>
+<</Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Resources <</Font <</F1 5 0 R>>>> /Contents 4 0 R>>
 endobj
 4 0 obj
-<</Length 34>>
+<</Length 78>>
 stream
-0.1 0.5 0.3 rg 20 20 100 100 re f
+0.1 0.5 0.3 rg 20 20 100 100 re f BT /F1 18 Tf 20 238 Td (Lanqi Reader) Tj ET
 endstream
 endobj
+5 0 obj
+<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>
+endobj
+6 0 obj
+<</Type /Outlines /First 7 0 R /Last 7 0 R /Count 1>>
+endobj
+7 0 obj
+<</Title (Lanqi) /Parent 6 0 R /Dest [3 0 R /Fit]>>
+endobj
 xref
-0 5
+0 8
 0000000000 65535 f 
 0000000009 00000 n 
-0000000056 00000 n 
-0000000111 00000 n 
-0000000212 00000 n 
+0000000072 00000 n 
+0000000127 00000 n 
+0000000247 00000 n 
+0000000372 00000 n 
+0000000440 00000 n 
+0000000509 00000 n 
 trailer
-<</Size 5 /Root 1 0 R>>
+<</Size 8 /Root 1 0 R>>
 startxref
-293
+576
 %%EOF

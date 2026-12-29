@@ -126,6 +126,7 @@ struct Prefs {
 }
 #[derive(Default)]
 struct Reader {
+    fit: bool,
     tabs: Vec<PathBuf>,
     focus: bool,
     desk: notes::Desk,
@@ -184,6 +185,7 @@ impl std::fmt::Debug for Loaded {
 }
 #[derive(Debug, Clone)]
 enum Msg {
+    Fit,
     Transfer(transfer::Operation),
     Transferred(Result<Option<Box<Prefs>>, String>),
     Focus,
@@ -266,7 +268,8 @@ impl Reader {
         if self.busy
             && !matches!(
                 msg,
-                Msg::Transferred(_)
+                Msg::Covers(..)
+                    | Msg::Transferred(_)
                     | Msg::Edit(notes::Edit::Found(_))
                     | Msg::Ready(_)
                     | Msg::Panel(_)
@@ -275,8 +278,11 @@ impl Reader {
         {
             return Task::none();
         }
-        self.error.clear();
+        if !matches!(msg, Msg::Covers(..)) {
+            self.error.clear();
+        }
         match msg {
+            Msg::Fit => self.fit = !self.fit,
             Msg::Transfer(op) => {
                 self.busy = true;
                 return transfer::start(op, self.prefs.clone());
@@ -359,6 +365,8 @@ impl Reader {
                 );
             }
             Msg::Scanned(paths) => {
+                self.current = None;
+                self.focus = false;
                 for p in paths {
                     self.prefs.shelf.entry(p).or_default();
                 }
@@ -443,6 +451,16 @@ impl Reader {
                 self.desk = Default::default();
                 self.nav = None;
                 let p = std::path::absolute(&p).unwrap_or(p);
+                if p.is_dir() {
+                    return Task::perform(
+                        async move {
+                            tokio::task::spawn_blocking(move || library::scan(p))
+                                .await
+                                .unwrap_or_default()
+                        },
+                        Msg::Scanned,
+                    );
+                }
                 let n = self
                     .prefs
                     .recent
@@ -491,11 +509,12 @@ impl Reader {
                 self.save()
             }
             Msg::Layout => {
-                self.prefs.layout = (self.prefs.layout + 1) % 3;
+                self.prefs.layout = (self.prefs.layout % 3 + 1) % 3;
                 self.save()
             }
             Msg::Zoom(d) => {
-                self.prefs.zoom = (self.prefs.zoom + d).clamp(-4, 10);
+                self.fit = false;
+                self.prefs.zoom = (self.prefs.zoom.saturating_add(d)).clamp(-4, 10);
                 self.save()
             }
             Msg::Home => {
@@ -526,10 +545,14 @@ impl Reader {
                         Msg::Navigate(c.page / 6 * 6)
                     },
                 ))
-                .push(action(
-                    ["原文", "中文", "疏朗"][self.prefs.layout as usize % 3],
-                    Msg::Layout,
-                ))
+                .push(if c.picture.is_some() {
+                    action(if self.fit { "实际宽度" } else { "整页" }, Msg::Fit)
+                } else {
+                    action(
+                        ["原文", "中文", "疏朗"][self.prefs.layout as usize % 3],
+                        Msg::Layout,
+                    )
+                })
                 .push(action("A−", Msg::Zoom(-1)))
                 .push(action("A＋", Msg::Zoom(1)))
         }
@@ -553,7 +576,13 @@ impl Reader {
                 let mut strip = row![].spacing(8);
                 for p in &self.tabs {
                     let active = self.current.as_ref().is_some_and(|c| &c.path == p);
-                    let name = library::title(p).chars().take(20).collect::<String>();
+                    let name = p
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .chars()
+                        .take(24)
+                        .collect::<String>();
                     strip = strip.push(
                         row![
                             button(text(name).size(14))
@@ -643,13 +672,21 @@ impl Reader {
                 reading = reading.push(self.notebook(c));
             }
             let n = c.book.len();
-            root = root.push(
-                reading.push(
-                    container(scroller.id(paper()).height(Fill))
-                        .center_x(Fill)
-                        .height(Fill),
-                ),
-            );
+            let paper_view: Element<Msg> = if self.fit
+                && let Some(h) = &c.picture
+            {
+                image(h.clone())
+                    .width(Fill)
+                    .height(Fill)
+                    .content_fit(iced::ContentFit::Contain)
+                    .into()
+            } else {
+                container(scroller.id(paper()).height(Fill))
+                    .center_x(Fill)
+                    .height(Fill)
+                    .into()
+            };
+            root = root.push(reading.push(paper_view));
             if self.focus {
                 return root.into();
             }
@@ -731,6 +768,8 @@ mod formats {
     #[test]
     fn pdf() {
         let doc = sample("pdf");
+        assert_eq!(navigation::build(&doc, 0).toc, vec![("Lanqi".into(), 0)]);
+        assert_eq!(notes::find(&doc, "reader").unwrap().len(), 1);
         assert_eq!(doc.book.len(), 1);
         assert!(
             pdf::scaled(

@@ -3,15 +3,18 @@ resolver = "3"
 
 [package]
 name = "lanqi-reader"
-version = "0.9.0"
+version = "1.0.0"
 edition = "2024"
 license = "MPL-2.0"
+
+[features]
+gpu = ["iced/wgpu"]
 
 [dependencies]
 tokio = { version = "1", features = ["rt"] }
 anyhow = "1"
 encoding_rs = "0.8"
-iced = { version = "0.13.1", features = ["image-without-codecs", "tokio"] }
+iced = { version = "0.13.1", default-features = false, features = ["tiny-skia", "image-without-codecs", "tokio"] }
 rfd = "0.15"
 epub = "2"
 scraper = "0.23"
@@ -29,4 +32,3 @@ strip = true
 
 [profile.dev]
 debug = 0
-
