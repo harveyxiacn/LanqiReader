@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod book;
+mod library;
 mod mobi;
 mod navigation;
 mod pdf;
@@ -55,18 +56,20 @@ fn main() -> iced::Result {
             })
         })
         .run_with(|| {
-            let prefs = fs::read(config())
+            let prefs: Prefs = fs::read(config())
                 .ok()
                 .and_then(|v| serde_json::from_slice(&v).ok())
                 .unwrap_or_default();
             let mut app = Reader {
+                grid: true,
+                logo: book::decode_image(include_bytes!("../assets/mark.png"), 128),
                 prefs,
                 ..Default::default()
             };
             let task = std::env::args_os()
                 .nth(1)
                 .map(|p| app.update(Msg::Open(p.into())))
-                .unwrap_or_else(Task::none);
+                .unwrap_or_else(|| app.covers());
             (app, task)
         })
 }
@@ -76,7 +79,9 @@ fn config() -> PathBuf {
         .join("reading.json")
 }
 #[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
 struct Prefs {
+    shelf: library::Shelf,
     recent: Vec<(PathBuf, usize)>,
     night: bool,
     zoom: i16,
@@ -85,6 +90,13 @@ struct Prefs {
 }
 #[derive(Default)]
 struct Reader {
+    grid: bool,
+    favorites: bool,
+    offset: usize,
+    query: String,
+    generation: u64,
+    covers: std::collections::HashMap<PathBuf, Option<image::Handle>>,
+    logo: Option<image::Handle>,
     prefs: Prefs,
     current: Option<Loaded>,
     busy: bool,
@@ -126,6 +138,15 @@ impl std::fmt::Debug for Loaded {
 }
 #[derive(Debug, Clone)]
 enum Msg {
+    Folder,
+    Scanned(Vec<PathBuf>),
+    Filter(String),
+    Favorites,
+    Grid,
+    Star(PathBuf),
+    Remove(PathBuf),
+    ShelfPage(usize),
+    Covers(u64, Vec<(PathBuf, Option<image::Handle>)>),
     Navigate(usize),
     Panel(navigation::Panel),
     ClosePanel,
@@ -197,6 +218,70 @@ impl Reader {
         }
         self.error.clear();
         match msg {
+            Msg::Folder => {
+                return Task::perform(
+                    async {
+                        let Some(dir) = rfd::AsyncFileDialog::new().pick_folder().await else {
+                            return Msg::Cancel;
+                        };
+                        tokio::task::spawn_blocking(move || {
+                            Msg::Scanned(library::scan(dir.path().into()))
+                        })
+                        .await
+                        .unwrap_or(Msg::Cancel)
+                    },
+                    |msg| msg,
+                );
+            }
+            Msg::Scanned(paths) => {
+                for p in paths {
+                    self.prefs.shelf.entry(p).or_default();
+                }
+                self.save();
+                self.query.clear();
+                self.favorites = false;
+                return self.update(Msg::ShelfPage(0));
+            }
+            Msg::Filter(s) => {
+                self.query = s;
+                return self.update(Msg::ShelfPage(0));
+            }
+            Msg::Favorites => {
+                self.favorites = !self.favorites;
+                return self.update(Msg::ShelfPage(0));
+            }
+            Msg::Grid => self.grid = !self.grid,
+            Msg::ShelfPage(n) => {
+                self.offset = n;
+                return Task::batch([
+                    self.covers(),
+                    scrollable::snap_to(
+                        scrollable::Id::new("shelf"),
+                        scrollable::RelativeOffset::START,
+                    ),
+                ]);
+            }
+            Msg::Covers(id, v) => {
+                if self.generation == id {
+                    self.covers.extend(v)
+                }
+            }
+            Msg::Star(p) => {
+                if let Some(e) = self.prefs.shelf.get_mut(&p) {
+                    e.favorite = !e.favorite;
+                }
+                self.save();
+                if self.favorites {
+                    return self.update(Msg::ShelfPage(0));
+                }
+            }
+            Msg::Remove(p) => {
+                self.prefs.shelf.remove(&p);
+                self.prefs.recent.retain(|(path, _)| path != &p);
+                self.save();
+                return self.update(Msg::ShelfPage(0));
+            }
+
             Msg::Navigate(start) => {
                 if let Some(c) = &self.current {
                     let doc = c.clone();
@@ -235,7 +320,7 @@ impl Reader {
                     .recent
                     .iter()
                     .find(|(x, _)| *x == p)
-                    .map_or(0, |v| v.1);
+                    .map_or_else(|| self.prefs.shelf.get(&p).map_or(0, |e| e.page), |v| v.1);
                 return self.request(p, None, n);
             }
             Msg::Ready(r) => {
@@ -245,6 +330,9 @@ impl Reader {
                         self.prefs.recent.retain(|(p, _)| p != &doc.path);
                         self.prefs.recent.insert(0, (doc.path.clone(), doc.page));
                         self.prefs.recent.truncate(8);
+                        let entry = self.prefs.shelf.entry(doc.path.clone()).or_default();
+                        entry.page = doc.page;
+                        entry.total = doc.book.len();
                         self.current = Some(doc);
                         self.save();
                         return scrollable::snap_to(paper(), scrollable::RelativeOffset::START);
@@ -277,7 +365,10 @@ impl Reader {
                 self.prefs.zoom = (self.prefs.zoom + d).clamp(-4, 10);
                 self.save()
             }
-            Msg::Home => self.current = None,
+            Msg::Home => {
+                self.current = None;
+                return self.covers();
+            }
             Msg::Clear => {
                 self.prefs.recent.clear();
                 self.save()
@@ -415,47 +506,7 @@ impl Reader {
                     .align_y(Alignment::Center),
                 );
         } else {
-            let mut home = column![
-                text("LANQI    /    岚栖").size(15).color(accent),
-                text("翻开一本书").size(40),
-                text("拖入 PDF、EPUB、MOBI 或 TXT 文件，或按 Ctrl + O 选择。").size(16),
-                button("选择本地书籍").padding([12, 24]).on_press(Msg::Pick)
-            ]
-            .spacing(22)
-            .width(Fill)
-            .max_width(640)
-            .padding(24);
-            if !self.prefs.recent.is_empty() {
-                home = home.push(
-                    row![
-                        text("最近阅读").size(18),
-                        horizontal_space(),
-                        action("清空记录", Msg::Clear)
-                    ]
-                    .align_y(Alignment::Center),
-                );
-                for (p, n) in &self.prefs.recent {
-                    home = home.push(
-                        button(
-                            row![
-                                text(
-                                    p.file_name()
-                                        .unwrap_or_default()
-                                        .to_string_lossy()
-                                        .into_owned()
-                                )
-                                .width(Fill),
-                                text(format!("第 {} 页", n + 1)).size(14).color(accent)
-                            ]
-                            .spacing(12),
-                        )
-                        .style(button::text)
-                        .width(Fill)
-                        .on_press(Msg::Open(p.clone())),
-                    )
-                }
-            }
-            root = root.push(scrollable(container(home).center_x(Fill)).height(Fill));
+            root = root.push(self.library());
         }
         root.into()
     }
