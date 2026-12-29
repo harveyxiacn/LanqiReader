@@ -28,7 +28,7 @@ pub fn build(c: &Loaded, start: usize) -> Panel {
                 }
             }
         }
-        Book::Text(v) => {
+        Book::Text(v, _) => {
             for (i, s) in v.iter().enumerate().skip(start).take(6) {
                 panel.toc.push((s.trim().chars().take(28).collect(), i));
             }

@@ -105,7 +105,9 @@ impl Loaded {
         let page = page.min(book.len() - 1);
         let picture = match &*book {
             Book::Pdf(doc, _) => Some(pdf::render(doc, page)?),
-            _ => None,
+            Book::Text(_, images) => images
+                .get(&page)
+                .and_then(|bytes| book::decode_image(bytes, 2048)),
         };
         Ok(Self {
             path,
@@ -314,17 +316,32 @@ impl Reader {
         if let Some(c) = &self.current {
             let z = self.prefs.zoom.clamp(-4, 10) as f32;
             let body: Element<'_, Msg> = match &*c.book {
-                Book::Text(v) => container(
-                    text(v[c.page].as_str())
-                        .size(21. + z * 2.)
-                        .line_height(iced::widget::text::LineHeight::Relative(1.85))
-                        .shaping(iced::widget::text::Shaping::Advanced)
-                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-                )
-                .width(Fill)
-                .max_width(720)
-                .padding(14)
-                .into(),
+                Book::Text(..) if c.picture.is_some() => {
+                    image(c.picture.clone().unwrap()).width(Fill).into()
+                }
+                Book::Text(v, _) => {
+                    let (heading, body) = v[c.page]
+                        .strip_prefix("§ ")
+                        .map(|s| s.split_once('\n').unwrap_or((s, "")))
+                        .unwrap_or(("", &v[c.page]));
+                    let mut page = column![].spacing(24);
+                    if !heading.is_empty() {
+                        page = page.push(text(heading).size(31. + z).color(accent));
+                    }
+                    container(
+                        page.push(
+                            text(body)
+                                .size(21. + z * 2.)
+                                .line_height(iced::widget::text::LineHeight::Relative(1.85))
+                                .shaping(iced::widget::text::Shaping::Advanced)
+                                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                        ),
+                    )
+                    .width(Fill)
+                    .max_width(720)
+                    .padding(14)
+                    .into()
+                }
                 Book::Pdf(..) => image(c.picture.clone().unwrap()).width(Fill).into(),
             };
             let content = container(body).width(Fill).center_x(Fill);
@@ -452,13 +469,23 @@ mod formats {
     #[test]
     fn epub() {
         let doc = sample("epub");
-        let Book::Text(v) = &*doc.book else { panic!() };
-        assert_eq!(v, &["山林 b", "山林 a"])
+        let Book::Text(v, _) = &*doc.book else {
+            panic!()
+        };
+        assert_eq!(v, &["山林 b", "山林 a", "插图", "§ 山峰"]);
+        assert!(
+            Loaded::load(doc.path, Some(doc.book), 2)
+                .unwrap()
+                .picture
+                .is_some()
+        )
     }
     #[test]
     fn mobi() {
         let doc = sample("mobi");
-        let Book::Text(v) = &*doc.book else { panic!() };
+        let Book::Text(v, _) = &*doc.book else {
+            panic!()
+        };
         assert_eq!(v, &["Lanqi 晨雾"])
     }
     #[test]

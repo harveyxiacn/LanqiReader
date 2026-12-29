@@ -10,8 +10,10 @@ with ZipFile(root / "sample.epub", "w") as z:
     z.writestr("mimetype", "application/epub+zip")
     z.writestr("META-INF/container.xml", """<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>""")
     z.writestr("book.opf", """<package version="3.0" xmlns="http://www.idpf.org/2007/opf" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">sample</dc:identifier><dc:title>Lanqi</dc:title><dc:language>zh</dc:language></metadata><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="b" href="b.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="b"/><itemref idref="a"/></spine></package>""")
+    z.writestr("mark.png", (root.parents[1]/"assets/mark.png").read_bytes())
     for key in "ab":
-        z.writestr(key + ".xhtml", f'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>sample</title></head><body><p>山林 {key}</p></body></html>')
+        art = '<img src="mark.png"/><h2>山峰</h2>' if key=="a" else ""
+        z.writestr(key + ".xhtml", f'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>sample</title></head><body><p>山林 {key}</p>{art}</body></html>')
 
 body = "<html><body><p>Lanqi 晨雾</p></body></html>".encode()
 header = bytearray(96)
