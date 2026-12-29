@@ -27,24 +27,46 @@ fn main() -> iced::Result {
             )
             .ok(),
             size: Size::new(1120., 800.),
-            min_size: Some(Size::new(640., 460.)),
+            min_size: Some(Size::new(820., 540.)),
             ..Default::default()
         })
         .centered()
         .default_font(Font::with_name("Microsoft YaHei"))
         .theme(Reader::theme)
         .subscription(|_| {
-            iced::event::listen_with(|event, _, _| match event {
+            iced::event::listen_with(|event, status, _| match event {
                 iced::Event::Window(window::Event::FileDropped(p)) => Some(Msg::Open(p)),
                 iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
+                    if matches!(status, iced::event::Status::Captured) && !modifiers.control() {
+                        return None;
+                    }
                     match key {
+                        keyboard::Key::Named(keyboard::key::Named::F11) => Some(Msg::Focus),
+                        keyboard::Key::Named(keyboard::key::Named::Tab) if modifiers.control() => {
+                            Some(Msg::Next)
+                        }
+                        keyboard::Key::Character(c)
+                            if modifiers.control() && c.eq_ignore_ascii_case("w") =>
+                        {
+                            Some(Msg::CloseActive)
+                        }
+                        keyboard::Key::Character(c)
+                            if modifiers.control() && c.eq_ignore_ascii_case("f") =>
+                        {
+                            Some(Msg::Edit(notes::Edit::Toggle))
+                        }
+                        keyboard::Key::Character(c)
+                            if modifiers.control() && c.eq_ignore_ascii_case("d") =>
+                        {
+                            Some(Msg::Edit(notes::Edit::Mark))
+                        }
                         keyboard::Key::Named(
                             keyboard::key::Named::ArrowLeft | keyboard::key::Named::PageUp,
                         ) => Some(Msg::Step(-1)),
                         keyboard::Key::Named(
                             keyboard::key::Named::ArrowRight | keyboard::key::Named::PageDown,
                         ) => Some(Msg::Step(1)),
-                        keyboard::Key::Named(keyboard::key::Named::Escape) => Some(Msg::Home),
+                        keyboard::Key::Named(keyboard::key::Named::Escape) => Some(Msg::Escape),
                         keyboard::Key::Character(c)
                             if modifiers.control() && c.eq_ignore_ascii_case("o") =>
                         {
@@ -92,6 +114,8 @@ struct Prefs {
 }
 #[derive(Default)]
 struct Reader {
+    tabs: Vec<PathBuf>,
+    focus: bool,
     desk: notes::Desk,
     grid: bool,
     favorites: bool,
@@ -141,6 +165,11 @@ impl std::fmt::Debug for Loaded {
 }
 #[derive(Debug, Clone)]
 enum Msg {
+    Focus,
+    Escape,
+    Close(PathBuf),
+    Next,
+    CloseActive,
     Edit(notes::Edit),
     Folder,
     Scanned(Vec<PathBuf>),
@@ -227,7 +256,51 @@ impl Reader {
         }
         self.error.clear();
         match msg {
-            Msg::Edit(e) => return self.edit(e),
+            Msg::Focus => {
+                if self.current.is_some() {
+                    self.focus = !self.focus;
+                    self.nav = None;
+                    self.desk.show = false;
+                }
+            }
+            Msg::Escape => {
+                if self.focus {
+                    self.focus = false
+                } else if self.desk.show || self.nav.is_some() {
+                    self.desk.show = false;
+                    self.nav = None
+                } else {
+                    return self.update(Msg::Home);
+                }
+            }
+            Msg::CloseActive => {
+                if let Some(c) = &self.current {
+                    return self.update(Msg::Close(c.path.clone()));
+                }
+            }
+            Msg::Next => {
+                if !self.tabs.is_empty() {
+                    let next = self
+                        .current
+                        .as_ref()
+                        .and_then(|c| self.tabs.iter().position(|p| p == &c.path))
+                        .map_or(0, |i| (i + 1) % self.tabs.len());
+                    return self.update(Msg::Open(self.tabs[next].clone()));
+                }
+            }
+            Msg::Close(p) => {
+                self.tabs.retain(|path| path != &p);
+                if self.current.as_ref().is_some_and(|c| c.path == p) {
+                    self.current = None;
+                    self.focus = false;
+                    return self.update(Msg::Next);
+                }
+            }
+
+            Msg::Edit(e) => {
+                self.focus = false;
+                return self.edit(e);
+            }
             Msg::Folder => {
                 return Task::perform(
                     async {
@@ -346,6 +419,9 @@ impl Reader {
                         entry.page = doc.page;
                         entry.total = doc.book.len();
                         self.desk.clear_quote();
+                        if !self.tabs.contains(&doc.path) {
+                            self.tabs.push(doc.path.clone());
+                        }
                         self.current = Some(doc);
                         self.save();
                         return scrollable::snap_to(paper(), scrollable::RelativeOffset::START);
@@ -379,6 +455,7 @@ impl Reader {
                 self.save()
             }
             Msg::Home => {
+                self.focus = false;
                 self.current = None;
                 return self.covers();
             }
@@ -395,6 +472,7 @@ impl Reader {
             row![action("岚栖阅读", Msg::Home), horizontal_space()].align_y(Alignment::Center);
         if let Some(c) = &self.current {
             bar = bar
+                .push(action("沉浸", Msg::Focus))
                 .push(action("笔记", Msg::Edit(notes::Edit::Toggle)))
                 .push(action(
                     "目录",
@@ -417,7 +495,37 @@ impl Reader {
                 Msg::Night,
             ))
             .push(action("打开文件", Msg::Pick));
-        let mut root = column![bar].spacing(14).padding(20);
+        let mut root = column![].spacing(10).padding(16);
+        if !self.focus {
+            root = root.push(bar);
+            if !self.tabs.is_empty() {
+                let mut strip = row![].spacing(8);
+                for p in &self.tabs {
+                    let active = self.current.as_ref().is_some_and(|c| &c.path == p);
+                    let name = library::title(p).chars().take(20).collect::<String>();
+                    strip = strip.push(
+                        row![
+                            button(text(name).size(14))
+                                .style(if active {
+                                    button::primary
+                                } else {
+                                    button::text
+                                })
+                                .on_press(Msg::Open(p.clone())),
+                            button("×")
+                                .style(button::text)
+                                .on_press(Msg::Close(p.clone()))
+                        ]
+                        .align_y(Alignment::Center),
+                    );
+                }
+                root = root.push(
+                    scrollable(strip)
+                        .direction(scrollable::Direction::Horizontal(Default::default()))
+                        .height(46),
+                );
+            }
+        }
         if self.busy {
             root = root.push(text("正在载入…").size(14))
         }
@@ -479,43 +587,32 @@ impl Reader {
                 reading = reading.push(self.notebook(c));
             }
             let n = c.book.len();
-            root = root
-                .push(
-                    text(
-                        c.path
-                            .file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .into_owned(),
-                    )
-                    .size(14)
-                    .color(accent)
-                    .center()
-                    .width(Fill),
-                )
-                .push(
-                    reading.push(
-                        container(scroller.id(paper()).height(Fill))
-                            .center_x(Fill)
-                            .height(Fill),
-                    ),
-                )
-                .push(
-                    row![
-                        button("上一页")
-                            .style(button::text)
-                            .on_press_maybe((c.page > 0).then_some(Msg::Step(-1))),
-                        slider(0.0..=(n - 1).max(1) as f64, c.page as f64, |v| Msg::Jump(
-                            v as usize
-                        )),
-                        text(format!("{} / {}", c.page + 1, n)).size(14),
-                        button("下一页")
-                            .style(button::text)
-                            .on_press_maybe((c.page + 1 < n).then_some(Msg::Step(1)))
-                    ]
-                    .spacing(16)
-                    .align_y(Alignment::Center),
-                );
+            root = root.push(
+                reading.push(
+                    container(scroller.id(paper()).height(Fill))
+                        .center_x(Fill)
+                        .height(Fill),
+                ),
+            );
+            if self.focus {
+                return root.into();
+            }
+            root = root.push(
+                row![
+                    button("上一页")
+                        .style(button::text)
+                        .on_press_maybe((c.page > 0).then_some(Msg::Step(-1))),
+                    slider(0.0..=(n - 1).max(1) as f64, c.page as f64, |v| Msg::Jump(
+                        v as usize
+                    )),
+                    text(format!("{} / {}", c.page + 1, n)).size(14),
+                    button("下一页")
+                        .style(button::text)
+                        .on_press_maybe((c.page + 1 < n).then_some(Msg::Step(1)))
+                ]
+                .spacing(16)
+                .align_y(Alignment::Center),
+            );
         } else {
             root = root.push(self.library());
         }
@@ -601,4 +698,18 @@ mod formats {
                 .any(|p| p[1] > p[0] && p[1] > p[2])
         )
     }
+}
+
+#[test]
+fn focus_escape_and_tabs() {
+    let mut r = Reader::default();
+    let path: PathBuf = "tests/fixtures/sample.txt".into();
+    r.current = Some(Loaded::load(path.clone(), None, 0).unwrap());
+    r.tabs.push(path);
+    let _ = r.update(Msg::Focus);
+    assert!(r.focus);
+    let _ = r.update(Msg::Escape);
+    assert!(!r.focus && r.current.is_some());
+    let _ = r.update(Msg::CloseActive);
+    assert!(r.current.is_none() && r.tabs.is_empty());
 }
